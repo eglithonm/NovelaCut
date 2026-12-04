@@ -1,0 +1,28 @@
+# Núcleo de tipagem, configuração e validação de contratos
+pydantic>=2.7.0,<3.0.0
+pydantic-settings>=2.2.1,<3.0.0
+
+# Cálculo numérico, processamento de sinal e suavização zero-phase
+numpy>=1.26.4
+scipy>=1.13.0
+
+# Decodificação de vídeo e visão computacional (compatível com Python 3.10–3.13)
+opencv-python-headless>=4.9.0.80
+scenedetect>=0.6.4
+onnxruntime>=1.18.0
+
+# ASR local (CTranslate2) e renderização do selo de parte (Pillow)
+av>=14.0.0
+faster-whisper>=1.0.3
+Pillow>=10.3.0
+
+# Servidor FastAPI com CORS, upload streaming e telemetria
+fastapi>=0.111.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+psutil>=5.9.8
+
+# Testes automatizados
+pytest>=8.2.0
+httpx>=0.27.0
+

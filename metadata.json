@@ -1,0 +1,8 @@
+{
+  "name": "Remix NovelaCut Studio",
+  "description": "Estúdio 16:9 para 9:16 que transforma vídeos horizontais de novelas em partes sequenciais prontas para o TikTok com câmera inteligente, Safe Zones e integração com motor Python.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
