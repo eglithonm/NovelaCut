@@ -7,6 +7,13 @@ import type {
 import { SEQUENCE_BADGE_DURATION_SEC } from './freneticCamera';
 import { validateServerUrl } from './segmentation';
 
+function buildTunnelHeaders(normalizedUrl: string): Record<string, string> | undefined {
+  if (normalizedUrl.toLowerCase().includes('ngrok')) {
+    return { 'ngrok-skip-browser-warning': 'true' };
+  }
+  return undefined;
+}
+
 export async function checkBackendHealth(rawUrl: string): Promise<BackendHealthResponse> {
   const { valid, normalized, error } = validateServerUrl(rawUrl);
   if (!valid) {
@@ -20,6 +27,7 @@ export async function checkBackendHealth(rawUrl: string): Promise<BackendHealthR
       method: 'GET',
       mode: 'cors',
       cache: 'no-store',
+      headers: buildTunnelHeaders(normalized),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -92,6 +100,8 @@ export async function startBackendJob(params: StartBackendJobParams): Promise<{ 
 
   const res = await fetch(`${normalized}/jobs`, {
     method: 'POST',
+    mode: 'cors',
+    headers: buildTunnelHeaders(normalized),
     body: form,
   });
   if (!res.ok) {
@@ -116,6 +126,9 @@ export async function fetchBackendJobStatus(
 
   const res = await fetch(`${normalized}/jobs/${encodeURIComponent(jobId)}/status`, {
     method: 'GET',
+    mode: 'cors',
+    cache: 'no-store',
+    headers: buildTunnelHeaders(normalized),
   });
   if (!res.ok) {
     throw new Error(`Falha ao consultar status do job (${res.status}).`);
@@ -128,6 +141,8 @@ export async function cancelBackendJob(serverUrl: string, jobId: string): Promis
   if (!valid) return;
   await fetch(`${normalized}/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST',
+    mode: 'cors',
+    headers: buildTunnelHeaders(normalized),
   });
 }
 

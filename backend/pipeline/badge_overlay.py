@@ -13,7 +13,7 @@ import numpy as np
 from core.config import SequenceBadgeConfig
 
 _PLUS_JAKARTA_BOLD_URL = (
-    "https://github.com/google/fonts/raw/main/ofl/plusjakartasans/static/PlusJakartaSans-Bold.ttf"
+    "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_TknNSg.ttf"
 )
 
 _SYSTEM_BOLD_FONT_FALLBACKS = (
@@ -23,6 +23,16 @@ _SYSTEM_BOLD_FONT_FALLBACKS = (
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     "C:/Windows/Fonts/arialbd.ttf",
 )
+
+
+def _is_valid_ttf(path: Path) -> bool:
+    if not path.exists() or path.stat().st_size < 10_000:
+        return False
+    try:
+        header = path.read_bytes()[:4]
+        return header in (b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf")
+    except OSError:
+        return False
 
 
 @dataclass(frozen=True)
@@ -43,10 +53,10 @@ def resolve_preview_font_path(
     font_filename: str = "PlusJakartaSans-Bold.ttf",
     logger: logging.Logger | None = None,
 ) -> Path | None:
-    """Localiza PlusJakartaSans-Bold.ttf; se ausente, tenta baixar uma vez do Google Fonts."""
+    """Localiza PlusJakartaSans-Bold.ttf; se ausente/inválida, baixa a fonte oficial do Google Fonts."""
     fonts_dir.mkdir(parents=True, exist_ok=True)
     target = fonts_dir / font_filename
-    if target.exists() and target.stat().st_size > 10_000:
+    if _is_valid_ttf(target):
         return target
 
     try:
@@ -56,7 +66,7 @@ def resolve_preview_font_path(
         )
         with urllib.request.urlopen(req, timeout=8.0) as resp:
             data = resp.read()
-        if len(data) > 10_000:
+        if len(data) > 10_000 and data[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf"):
             tmp = target.with_suffix(".ttf.tmp")
             tmp.write_bytes(data)
             tmp.replace(target)

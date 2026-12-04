@@ -2,19 +2,23 @@
 
 Uso recomendado em uma célula do Google Colab (Runtime -> Change runtime type -> T4 GPU):
 
-    !git clone <URL_DO_SEU_REPOSITORIO> novelacut
+    !rm -rf novelacut && git clone <URL_DO_SEU_REPOSITORIO> novelacut
     %cd novelacut/backend
     !python rodar_no_colab.py
 
 O script instala FFmpeg e as dependências Python, inicia o servidor FastAPI na porta 8000
-e abre um túnel HTTPS gratuito via Cloudflare Quick Tunnel (sem precisar de conta ou token),
-imprimindo a URL pública para colar na aba "Servidor Python" do front-end NovelaCut Studio.
+e abre um túnel HTTPS gratuito com fallback automático caso o Cloudflare retorne 429:
+  1. Ngrok (se a variável de ambiente NGROK_AUTHTOKEN estiver definida)
+  2. Cloudflare Quick Tunnel (*.trycloudflare.com)
+  3. localhost.run via SSH (*.lhr.life — grátis, sem conta, sem tela intermediária)
+  4. Pinggy via SSH (*.a.free.pinggy.link — grátis, sem conta, sem tela intermediária)
 """
 
 from __future__ import annotations
 
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -23,7 +27,13 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent
 CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
-TUNNEL_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+PLUS_JAKARTA_BOLD_URL = (
+    "https://fonts.gstatic.com/s/plusjakartasans/v12/LDIbaomQNQcsA88c7O9yZ4KMCoOg4IA6-91aHEjcWuA_TknNSg.ttf"
+)
+
+CLOUDFLARE_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+LHR_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.lhr\.life")
+PINGGY_URL_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.pinggy\.link")
 
 
 def _run(cmd: list[str], *, check: bool = True) -> None:
@@ -31,26 +41,33 @@ def _run(cmd: list[str], *, check: bool = True) -> None:
     subprocess.run(cmd, check=check)
 
 
+def _is_valid_ttf(path: Path) -> bool:
+    if not path.exists() or path.stat().st_size < 10_000:
+        return False
+    try:
+        return path.read_bytes()[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf")
+    except OSError:
+        return False
+
+
 def ensure_system_deps() -> None:
+    missing_apt: list[str] = []
     if shutil.which("ffmpeg") is None:
+        missing_apt.append("ffmpeg")
+    if shutil.which("ssh") is None:
+        missing_apt.append("openssh-client")
+    if missing_apt:
         _run(["apt-get", "update", "-qq"])
-        _run(["apt-get", "install", "-y", "-qq", "ffmpeg"], check=False)
+        _run(["apt-get", "install", "-y", "-qq", *missing_apt], check=False)
 
     # Garante a fonte exata do preview (Plus Jakarta Sans Bold) para o selo PARTE k/N
     fonts_dir = BACKEND_DIR / "assets" / "fonts"
     fonts_dir.mkdir(parents=True, exist_ok=True)
     pjs_font = fonts_dir / "PlusJakartaSans-Bold.ttf"
-    if not pjs_font.exists():
-        _run(
-            [
-                "curl",
-                "-sL",
-                "https://github.com/google/fonts/raw/main/ofl/plusjakartasans/static/PlusJakartaSans-Bold.ttf",
-                "-o",
-                str(pjs_font),
-            ],
-            check=False,
-        )
+    if not _is_valid_ttf(pjs_font):
+        _run(["curl", "-fsSL", PLUS_JAKARTA_BOLD_URL, "-o", str(pjs_font)], check=False)
+        if not _is_valid_ttf(pjs_font) and pjs_font.exists():
+            pjs_font.unlink(missing_ok=True)
 
     req_file = BACKEND_DIR / "requirements.txt"
     if req_file.exists():
@@ -111,14 +128,19 @@ def ensure_cloudflared() -> Path:
     if existing:
         return Path(existing)
     target = Path("/usr/local/bin/cloudflared")
-    _run(["curl", "-sL", CLOUDFLARED_URL, "-o", str(target)])
+    _run(["curl", "-fsSL", CLOUDFLARED_URL, "-o", str(target)])
     target.chmod(0o755)
     return target
 
 
 def _cleanup_previous_processes() -> None:
-    """Encerra instâncias antigas de uvicorn/cloudflared caso o usuário clique Parar e Play novamente."""
-    for pattern in ("uvicorn api_server:app", "cloudflared tunnel"):
+    """Encerra instâncias antigas de uvicorn/túneis caso o usuário clique Parar e Play novamente."""
+    for pattern in (
+        "uvicorn api_server:app",
+        "cloudflared tunnel",
+        "nokey@localhost.run",
+        "a.pinggy.io",
+    ):
         subprocess.run(["pkill", "-f", pattern], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.8)
 
@@ -129,12 +151,176 @@ def _wait_for_health(url: str, timeout_sec: float = 25.0) -> bool:
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=4.0) as resp:
+            req = urllib.request.Request(
+                url,
+                headers={"ngrok-skip-browser-warning": "true", "User-Agent": "NovelaCutColab/1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
                 if resp.status == 200:
                     return True
         except Exception:
             time.sleep(1.0)
     return False
+
+
+def _print_banner(public_url: str, provider_name: str) -> None:
+    print("\n" + "=" * 72, flush=True)
+    print(f"NOVELACUT ENGINE ONLINE NO GOOGLE COLAB ({provider_name})!", flush=True)
+    print("Cole esta URL no campo 'URL do Servidor de Processamento' do site:", flush=True)
+    print(f"   {public_url}", flush=True)
+    print("=" * 72, flush=True)
+    ok = _wait_for_health(f"{public_url}/health", timeout_sec=20.0)
+    if ok:
+        print("Conexão pública verificada (200 OK). Pode clicar em 'Testar /health' no site!\n", flush=True)
+    else:
+        print("Aguarde ~10 segundos para o DNS do link propagar e clique em 'Testar /health' no site.\n", flush=True)
+
+
+def _spawn_and_wait_url(
+    cmd: list[str],
+    url_regex: re.Pattern[str],
+    provider_name: str,
+    startup_timeout_sec: float = 22.0,
+) -> tuple[subprocess.Popen[str] | None, str | None, list[str]]:
+    """Inicia um processo de túnel e aguarda até capturar a URL HTTPS pública."""
+    print(f"-> Tentando túnel HTTPS via {provider_name}...", flush=True)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    recent_lines: list[str] = []
+    deadline = time.monotonic() + startup_timeout_sec
+
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            # Processo encerrou antes de gerar URL; drena saída restante
+            for rem in proc.stdout:
+                recent_lines.append(rem.rstrip())
+            break
+        ready, _, _ = select.select([proc.stdout], [], [], 0.5)
+        if not ready:
+            continue
+        line = proc.stdout.readline()
+        if not line:
+            continue
+        clean = line.rstrip()
+        recent_lines.append(clean)
+        if len(recent_lines) > 20:
+            recent_lines.pop(0)
+        match = url_regex.search(clean)
+        if match:
+            return proc, match.group(0), recent_lines
+
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    return None, None, recent_lines
+
+
+def _try_ngrok(port: int) -> tuple[object | None, str | None]:
+    token = os.environ.get("NGROK_AUTHTOKEN", "").strip()
+    if not token:
+        return None, None
+    print("-> NGROK_AUTHTOKEN detectado! Abrindo túnel via ngrok...", flush=True)
+    _run([sys.executable, "-m", "pip", "install", "-q", "pyngrok"], check=False)
+    try:
+        from pyngrok import ngrok  # type: ignore
+
+        ngrok.set_auth_token(token)
+        tunnel = ngrok.connect(port, bind_tls=True)
+        return ngrok, str(tunnel.public_url)
+    except Exception as exc:
+        print(f"-> Ngrok indisponível ({exc}); seguindo para túneis gratuitos sem conta...", flush=True)
+        return None, None
+
+
+def _open_public_tunnel(port: int) -> tuple[subprocess.Popen[str] | None, object | None, str | None, str]:
+    """Tenta abrir túnel HTTPS público com fallback automático se Cloudflare retornar 429."""
+    # 1. Ngrok (opcional se o usuário configurar NGROK_AUTHTOKEN)
+    ngrok_mod, ngrok_url = _try_ngrok(port)
+    if ngrok_url:
+        return None, ngrok_mod, ngrok_url, "Ngrok"
+
+    # 2. Cloudflare Quick Tunnel (com 1 retry rápido caso haja 429 momentâneo)
+    try:
+        cf_bin = ensure_cloudflared()
+        cf_cmd = [
+            str(cf_bin),
+            "tunnel",
+            "--url",
+            f"http://127.0.0.1:{port}",
+            "--no-autoupdate",
+        ]
+        for attempt in range(1, 3):
+            proc, url, logs = _spawn_and_wait_url(
+                cf_cmd,
+                CLOUDFLARE_URL_RE,
+                f"Cloudflare Quick Tunnel (tentativa {attempt}/2)",
+                startup_timeout_sec=18.0,
+            )
+            if proc and url:
+                return proc, None, url, "Cloudflare"
+            is_429 = any("429" in ln for ln in logs)
+            if is_429:
+                print(
+                    "-> Cloudflare retornou HTTP 429 (limite temporário no IP do Colab). "
+                    + ("Tentando novamente em 4s..." if attempt == 1 else "Alternando para túnel SSH gratuito..."),
+                    flush=True,
+                )
+                if attempt == 1:
+                    time.sleep(4.0)
+                    continue
+                break
+            break
+    except Exception as exc:
+        print(f"-> Cloudflare indisponível ({exc}); alternando para túnel SSH gratuito...", flush=True)
+
+    # 3. localhost.run via SSH (grátis, sem conta, HTTPS limpo sem tela de aviso)
+    if shutil.which("ssh"):
+        lhr_cmd = [
+            "ssh",
+            "-o", "StrictHostKeyChecking=no",
+            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "BatchMode=yes",
+            "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=3",
+            "-o", "ConnectTimeout=15",
+            "-R", f"80:127.0.0.1:{port}",
+            "nokey@localhost.run",
+        ]
+        proc, url, logs = _spawn_and_wait_url(lhr_cmd, LHR_URL_RE, "localhost.run (SSH HTTPS)", startup_timeout_sec=22.0)
+        if proc and url:
+            return proc, None, url, "localhost.run"
+        if logs:
+            print("-> localhost.run não retornou URL:", logs[-1], flush=True)
+
+        # 4. Pinggy Free SSH Tunnel (grátis, sem conta, HTTPS limpo na porta 443)
+        pinggy_cmd = [
+            "ssh",
+            "-p", "443",
+            "-o", "StrictHostKeyChecking=no",
+            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "BatchMode=yes",
+            "-o", "ServerAliveInterval=30",
+            "-o", "ConnectTimeout=15",
+            "-R", f"0:127.0.0.1:{port}",
+            "a.pinggy.io",
+        ]
+        proc, url, logs = _spawn_and_wait_url(pinggy_cmd, PINGGY_URL_RE, "Pinggy (SSH HTTPS)", startup_timeout_sec=22.0)
+        if proc and url:
+            return proc, None, url, "Pinggy"
+        if logs:
+            print("-> Pinggy não retornou URL:", logs[-1], flush=True)
+
+    return None, None, None, ""
 
 
 def start_server_and_tunnel(port: int = 8000) -> None:
@@ -172,51 +358,36 @@ def start_server_and_tunnel(port: int = 8000) -> None:
         raise RuntimeError(f"Servidor FastAPI não respondeu em http://127.0.0.1:{port}/health.")
 
     print("-> FastAPI online localmente! Abrindo túnel HTTPS gratuito...", flush=True)
-    cloudflared_bin = ensure_cloudflared()
-    tunnel_proc = subprocess.Popen(
-        [
-            str(cloudflared_bin),
-            "tunnel",
-            "--url",
-            f"http://127.0.0.1:{port}",
-            "--no-autoupdate",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-    )
+    tunnel_proc, ngrok_mod, public_url, provider_name = _open_public_tunnel(port)
 
-    public_url: str | None = None
-    recent_lines: list[str] = []
-    assert tunnel_proc.stdout is not None
+    if not public_url:
+        print(
+            "\nNenhum túnel gratuito conseguiu abrir no IP atual do Colab.\n"
+            "Dica: defina um token gratuito do ngrok antes de rodar:\n"
+            "  import os; os.environ['NGROK_AUTHTOKEN'] = 'SEU_TOKEN_AQUI'\n",
+            flush=True,
+        )
+        uvicorn_proc.terminate()
+        return
+
+    _print_banner(public_url, provider_name)
+
     try:
-        for line in tunnel_proc.stdout:
-            recent_lines.append(line.rstrip())
-            if len(recent_lines) > 25:
-                recent_lines.pop(0)
-            match = TUNNEL_URL_RE.search(line)
-            if match and public_url is None:
-                public_url = match.group(0)
-                print("\n" + "=" * 72, flush=True)
-                print("NOVELACUT ENGINE ONLINE NO GOOGLE COLAB!", flush=True)
-                print("Cole esta URL no campo 'URL do Servidor de Processamento' do site:", flush=True)
-                print(f"   {public_url}", flush=True)
-                print("=" * 72, flush=True)
-                ok = _wait_for_health(f"{public_url}/health", timeout_sec=20.0)
-                if ok:
-                    print("Conexão pública verificada (200 OK). Pode clicar em 'Testar /health' no site!\n", flush=True)
-                else:
-                    print("Aguarde ~10 segundos para o DNS do link propagar e clique em 'Testar /health' no site.\n", flush=True)
-
-        if public_url is None:
-            print("\nCloudflare Tunnel encerrou sem gerar URL. Últimas linhas:", flush=True)
-            for l in recent_lines:
-                print("  ", l, flush=True)
+        if tunnel_proc is not None and tunnel_proc.stdout is not None:
+            for _line in tunnel_proc.stdout:
+                pass
+        else:
+            uvicorn_proc.wait()
     except KeyboardInterrupt:
         print("\nEncerrando servidor e túnel...", flush=True)
     finally:
-        tunnel_proc.terminate()
+        if tunnel_proc is not None and tunnel_proc.poll() is None:
+            tunnel_proc.terminate()
+        if ngrok_mod is not None:
+            try:
+                ngrok_mod.kill()  # type: ignore[attr-defined]
+            except Exception:
+                pass
         uvicorn_proc.terminate()
 
 

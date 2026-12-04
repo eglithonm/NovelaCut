@@ -117,7 +117,7 @@ export const BackendPanel: React.FC<BackendPanelProps> = ({
               type="url"
               value={serverUrl}
               onChange={(e) => onServerUrlChange(e.target.value)}
-              placeholder="http://localhost:8000 ou https://xxxx.trycloudflare.com"
+              placeholder="http://localhost:8000 ou https://xxxx.lhr.life / trycloudflare.com"
               className="w-full rounded-md border border-[#263042] bg-[#0B0E14] px-3 py-2 font-mono text-xs text-[#F1F5F9] placeholder-[#64748B] focus:border-[#F59E0B] focus:outline-none sm:text-sm"
             />
           </div>
@@ -394,12 +394,12 @@ export const BackendPanel: React.FC<BackendPanelProps> = ({
             <div className="space-y-2">
               <p className="font-semibold text-[#F1F5F9]">Opção 1 · Google Colab (GPU T4 gratuita)</p>
               <pre className="overflow-x-auto rounded border border-[#263042] bg-[#0B0E14] p-3 font-mono text-[11px] text-[#CBD5E1]">
-{`!git clone https://github.com/SEU_USUARIO/SEU_REPO.git novelacut
+{`!rm -rf novelacut && git clone https://github.com/SEU_USUARIO/SEU_REPO.git novelacut
 %cd novelacut/backend
 !python rodar_no_colab.py`}
               </pre>
               <p className="text-[#94A3B8]">
-                Copie a URL <span className="font-mono text-[#CBD5E1]">https://...trycloudflare.com</span> exibida no Colab e cole no campo acima.
+                Copie a URL pública exibida no Colab (<span className="font-mono text-[#CBD5E1]">trycloudflare.com</span>, <span className="font-mono text-[#CBD5E1]">lhr.life</span> ou <span className="font-mono text-[#CBD5E1]">pinggy.link</span>) e cole no campo acima.
               </p>
             </div>
 
